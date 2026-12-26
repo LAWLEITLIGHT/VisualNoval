@@ -1991,7 +1991,7 @@
         var ch = hostForName(host) || {};
         return [
             _ttsProviderFor(ch),
-            ch.ttsVoiceId || ch.fishVoiceId || '',
+            _ttsProviderFor(ch) === 'fishaudio' ? [sbS.fishModel || 's3-pro-free', ch.fishVoiceId || ''].join(':') : ch.ttsVoiceId || '',
             ch.ttsSpeed || 1,
             ch.ttsLanguage || ''
         ].join('|');

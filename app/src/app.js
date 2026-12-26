@@ -861,7 +861,7 @@ function openViewer(mode){
     var sbS = _vtGetSbS();
     var provider = _vtProvider(ch, sbS);
     var vid = _vtVoiceId(ch, provider);
-    return _vtKey(lang, text, provider+':'+vid);
+    return _vtKey(lang, text, provider+':'+vid+(provider==='fishaudio'?':'+(sbS.fishModel||'s3-pro-free'):''));
   }
 
   function _vtRequest(nm,lang,text,cb){
@@ -871,7 +871,7 @@ function openViewer(mode){
     var provider = _vtProvider(ch, sbS);
     var vid = _vtVoiceId(ch, provider);
     var spd = ch ? (parseFloat(ch.ttsSpeed)||1) : 1;
-    var key = _vtKey(lang,text,provider+':'+vid);
+    var key = _vtKey(lang,text,provider+':'+vid+(provider==='fishaudio'?':'+(sbS.fishModel||'s3-pro-free'):''));
     if(_vtCache.map[key]){ cb(null,_vtCache.map[key]); return; }
     /* 请求还在飞的时候(比如提前加载还没回来，你就翻到了这句)，别重复发请求，
        等同一个请求回来后大家一起收到结果——这样翻到那句时最多只用等"剩下的时间" */
@@ -918,10 +918,20 @@ function openViewer(mode){
       .catch(function(e){ cb(e.message||String(e)); });
   }
 
+  // Only accept the official TTS header enum, never voice IDs or sample text.
+  function _fishOfficialModels(doc){
+    var header=doc.split(/name:\s*model\s*\r?\n/)[1]||'';
+    var block=header.slice(0,2000).match(/enum:\s*\r?\n((?:[ \t]+- [a-z0-9.-]+[ \t]*\r?\n)+)/i);
+    if(!block) throw new Error('官网模型格式已更改');
+    var ids=block[1].trim().split(/\r?\n/).map(function(line){return line.trim().slice(2).trim();});
+    if(!ids.includes('s3-pro-free')) throw new Error('缺少免费模型');
+    return Array.from(new Set(ids)).reverse();
+  }
+
   function _vtRequestFish(sbS, vid, spd, text, key, cb){
     var apikey=sbS.fishApiKey||'';
     if(!apikey){ cb('未配置 Fish Audio API Key'); return; }
-    var model=sbS.fishModel||'s2.1-pro';
+    var model=sbS.fishModel||'s3-pro-free';
     var body={
       text:text,
       format:'mp3',
@@ -945,7 +955,7 @@ function openViewer(mode){
     /* URL 中的 IPv6 主机名需要方括号；普通域名和 IPv4 保持不变。 */
     var proxyUrlHost=(proxyHost.indexOf(':')>=0&&proxyHost.charAt(0)!=='[')?('['+proxyHost+']'):proxyHost;
     var proxyUrl='http://'+proxyUrlHost+':'+proxyPort+'/tts';
-    TOP.fetch(proxyUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({apiKey:apikey,model:model,payload:body})})
+    (TOP.VNM_FishTauri ? TOP.VNM_FishTauri(apikey,model,body) : TOP.fetch(proxyUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({apiKey:apikey,model:model,payload:body})}))
       .then(function(r){
         if(!r.ok){
           return r.text().then(function(t){
@@ -964,7 +974,7 @@ function openViewer(mode){
       })
       .catch(function(e){
         var msg=e&&e.message||String(e);
-        if(/Failed to fetch|NetworkError|Load failed/i.test(msg)){
+        if(!TOP.VNM_FishTauri && /Failed to fetch|NetworkError|Load failed/i.test(msg)){
           msg='未连接到 Fish Audio 代理('+proxyHost+':'+proxyPort+')。请确认 fish-tts-proxy 已随酒馆启动，并允许 Node.js 通过 Windows 专用网络防火墙';
         }
         cb(msg);
@@ -1489,7 +1499,7 @@ function openViewer(mode){
       ttsModel:      _d.ttsModel      ||'speech-02-hd',
       ttsProvider:   _d.ttsProvider   ||'minimax',
       fishApiKey:    _d.fishApiKey    ||'',
-      fishModel:     _d.fishModel     ||'s2.1-pro',
+      fishModel:     _d.fishModel     ||'s3-pro-free',
       fishLatency:   _d.fishLatency   ||'balanced',
       fishTemperature:(_d.fishTemperature!==undefined&&_d.fishTemperature!==null)?_d.fishTemperature:'',
       fishTopP:      (_d.fishTopP!==undefined&&_d.fishTopP!==null)?_d.fishTopP:'',
@@ -3337,7 +3347,7 @@ function openViewer(mode){
         /* ── Fish Audio 配置区（provider=fishaudio 时展开） ── */
         var _fishSec=_div('');
         _fishSec.appendChild(_div('v8sec','Fish Audio 配置'));
-        var _fHint=_div('');_fHint.style.cssText='font-size:11px;color:rgba(255,255,255,.4);line-height:1.5;padding:0 4px 8px;';_fHint.textContent='Fish Audio 服务器不支持浏览器直连，需要运行随插件附带的 fish-tts-proxy。电脑和同一局域网内的手机都可使用；主机留空时会自动使用当前酒馆页面的电脑地址。';_fishSec.appendChild(_fHint);
+        var _fHint=_div('');_fHint.style.cssText='font-size:11px;color:rgba(255,255,255,.4);line-height:1.5;padding:0 4px 8px;';_fHint.textContent=TOP.VNM_FishTauri?'使用 TauriTavern 内置代理。首次使用请允许访问 api.fish.audio，刷新模型时允许访问 docs.fish.audio。':'Fish Audio 服务器不支持浏览器直连，需要运行随插件附带的 fish-tts-proxy。电脑和同一局域网内的手机都可使用；主机留空时会自动使用当前酒馆页面的电脑地址。';_fishSec.appendChild(_fHint);
         var cF=_div('v8card');
         /* API Key */
         var _fKRow=_div('v8row');_fKRow.style.cssText='flex-direction:column;align-items:stretch;padding:12px 14px;gap:6px;';
@@ -3347,6 +3357,7 @@ function openViewer(mode){
         _fKInp.addEventListener('change',function(){_sbS.fishApiKey=this.value.trim();_W();});
         _fKRow.appendChild(_fKLbl);_fKRow.appendChild(_fKInp);cF.appendChild(_fKRow);
         cF.appendChild((function(){var s=_div('');s.style.cssText='height:.5px;background:rgba(255,255,255,.06);margin:0 14px;';return s;})());
+        if(!TOP.VNM_FishTauri){
         /* 代理主机（留空时跟随酒馆页面主机，手机会自动使用电脑局域网 IP） */
         var _fHRow=_div('v8row');_fHRow.style.cssText='padding:12px 14px;align-items:center;gap:8px;';
         _fHRow.appendChild(_div('v8rb','<div class="v8rt">代理主机 / IP</div><div class="v8rs">留空自动跟随酒馆地址；特殊网络可手动填写电脑 IP</div>'));
@@ -3363,14 +3374,56 @@ function openViewer(mode){
         _fPInp.addEventListener('change',function(){_sbS.fishProxyPort=this.value.trim()||'8765';_W();});
         _fPRow.appendChild(_fPInp);cF.appendChild(_fPRow);
         cF.appendChild((function(){var s=_div('');s.style.cssText='height:.5px;background:rgba(255,255,255,.06);margin:0 14px;';return s;})());
+        }
         /* Model */
         var _fMRow=_div('v8row');_fMRow.style.cssText='padding:12px 14px;align-items:center;gap:8px;';
-        _fMRow.appendChild(_div('v8rb','<div class="v8rt">语音模型</div><div class="v8rs">s2.1-pro 官方推荐(¥15/百万字节)；-free 免费测试版；s2-pro 上一代；s1 更早期版本</div>'));
+        _fMRow.appendChild(_div('v8rb','<div class="v8rt">语音模型</div><div class="v8rs">标有 free 的模型受公平使用限制，其余模型可能收费。</div>'));
         var _fMSel=TOPDOC.createElement('select');_fMSel.className='v8fi';_fMSel.style.cssText='max-width:150px;font-size:13px;flex-shrink:0;';
-        [['s2.1-pro','s2.1-pro (推荐)'],['s2.1-pro-free','s2.1-pro-free (免费)'],['s2-pro','s2-pro'],['s1','s1']].forEach(function(o){var op=TOPDOC.createElement('option');op.value=o[0];op.textContent=o[1];if((_sbS.fishModel||'s2.1-pro')===o[0])op.selected=true;_fMSel.appendChild(op);});
+        var _fishDefaults=['s3-pro-free','s3-pro','s2.1-pro-free','s2.1-pro','s2-pro','s1','drama-3'];
+        var _fishCacheKey='vnm-fish-official-models-v1';
+        function renderFishModels(ids){
+          var selected=_sbS.fishModel||'s3-pro-free';
+          _fMSel.textContent='';
+          Array.from(new Set(ids.concat([selected]))).forEach(function(id){
+            var op=TOPDOC.createElement('option');
+            op.value=id;
+            op.textContent=id+(/-free$/.test(id)?' (免费)':'')+(ids.includes(id)?'':' (已保存)');
+            op.selected=id===selected;
+            _fMSel.appendChild(op);
+          });
+        }
+        var cachedModels;
+        try{ cachedModels=JSON.parse(TOP.localStorage.getItem(_fishCacheKey)); }catch(e){}
+        renderFishModels(Array.isArray(cachedModels)&&cachedModels.length?cachedModels:_fishDefaults);
         _fMSel.addEventListener('mousedown',function(e){e.stopPropagation();});
         _fMSel.addEventListener('change',function(){_sbS.fishModel=this.value;_W();});
         _fMRow.appendChild(_fMSel);cF.appendChild(_fMRow);
+        if(TOP.VNM_FishTauri){
+          var refreshModels=TOPDOC.createElement('button');
+          refreshModels.type='button';
+          refreshModels.className='v8row tap';
+          refreshModels.style.cssText='width:100%;padding:12px;color:inherit;background:transparent;border:0;cursor:pointer;';
+          refreshModels.textContent='从 Fish Audio 官网刷新模型';
+          refreshModels.addEventListener('click',async function(e){
+            e.stopPropagation();
+            refreshModels.disabled=true;
+            refreshModels.textContent='正在读取官网模型…';
+            var controller=new TOP.AbortController();
+            var timer=TOP.setTimeout(function(){controller.abort();},25000);
+            try{
+              var url='https://docs.fish.audio/api-reference/endpoint/openapi-v1/text-to-speech.md';
+              var res=await TOP.fetch('/proxy/'+encodeURIComponent(url),{signal:controller.signal});
+              if(!res.ok) throw new Error('HTTP '+res.status);
+              var ids=_fishOfficialModels(await res.text());
+              renderFishModels(ids);
+              try{ TOP.localStorage.setItem(_fishCacheKey,JSON.stringify(ids)); }catch(_){}
+              refreshModels.textContent='已从官网读取 '+ids.length+' 个模型 · 再次刷新';
+            }catch(err){
+              refreshModels.textContent='刷新失败，保留原列表 · 点击重试';
+            }finally{ TOP.clearTimeout(timer); refreshModels.disabled=false; }
+          });
+          cF.appendChild(refreshModels);
+        }
         cF.appendChild((function(){var s=_div('');s.style.cssText='height:.5px;background:rgba(255,255,255,.06);margin:0 14px;';return s;})());
         /* 高级参数（折叠，默认收起） */
         var _fAdvToggleRow=_div('v8row tap');_fAdvToggleRow.style.cssText='padding:12px 14px;';
@@ -3431,7 +3484,7 @@ function openViewer(mode){
         _pfMInp.addEventListener('mousedown',function(e){e.stopPropagation();});
         _pfMInp.addEventListener('change',function(){_sbS.voiceTagPrefetchMiniMax=Math.max(0,parseInt(this.value,10)||0);_W();});_pfMRow.appendChild(_pfMInp);c3.appendChild(_pfMRow);
         var _pfFRow=_div('v8row');_pfFRow.style.cssText='display:flex;align-items:center;justify-content:space-between;padding:10px 14px;';
-        _pfFRow.appendChild(_div('','<span style="font-size:12px;color:rgba(255,255,255,.78);">提前几句加载(Fish Audio)</span><div style="font-size:10px;color:rgba(255,255,255,.35);margin-top:1px;">Fish Audio 走本地代理，延迟一般比 MiniMax 高，默认比 MiniMax 多提前2句</div>'));
+        _pfFRow.appendChild(_div('','<span style="font-size:12px;color:rgba(255,255,255,.78);">提前几句加载(Fish Audio)</span><div style="font-size:10px;color:rgba(255,255,255,.35);margin-top:1px;">提前合成会消耗额度，免费模型受公平使用限制</div>'));
         var _pfFInp=TOPDOC.createElement('input');_pfFInp.className='v8fi';_pfFInp.type='number';_pfFInp.style.cssText='width:70px;flex-shrink:0;';_pfFInp.min='0';_pfFInp.value=_sbS.voiceTagPrefetchFish||3;
         _pfFInp.addEventListener('mousedown',function(e){e.stopPropagation();});
         _pfFInp.addEventListener('change',function(){_sbS.voiceTagPrefetchFish=Math.max(0,parseInt(this.value,10)||0);_W();});_pfFRow.appendChild(_pfFInp);c3.appendChild(_pfFRow);

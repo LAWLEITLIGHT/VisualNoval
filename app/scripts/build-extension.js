@@ -74,7 +74,7 @@ const manifest = {
   author: 'LAWLEITLIGHT',
   version: pkg.version,
   homePage: 'https://github.com/LAWLEITLIGHT/VisualNoval',
-  auto_update: true,
+  auto_update: false,
 };
 fs.writeFileSync(path.join(ROOT, 'manifest.json'), JSON.stringify(manifest, null, 2));
 console.log('[build-extension] 预装天气特效:', weatherFx.map(function(e){return e.name;}).join(',') || '(无)');

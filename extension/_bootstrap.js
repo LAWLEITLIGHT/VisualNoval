@@ -7,11 +7,41 @@
 (function () {
   'use strict';
   var LOG = '[VNM-Ext]';
+  // Only VN's Fish clients use this transport. Other requests stay untouched.
+  if (window.__TAURITAVERN__ || window.__TAURI_RUNNING__ || location.hostname === 'tauri.localhost') {
+    window.VNM_FishTauri = async function (key, model, payload) {
+      var controller = new AbortController();
+      var timer = setTimeout(function () { controller.abort(); }, 90000);
+      try {
+        var response = await window.fetch('/proxy/' + encodeURIComponent('https://api.fish.audio/v1/tts'), {
+          method: 'POST', signal: controller.signal,
+          headers: {Authorization: 'Bearer ' + key.trim(), model: model, 'Content-Type': 'application/json'},
+          body: JSON.stringify(payload)
+        });
+        if (!response.ok) {
+          var detail = await response.text();
+          try { var info = JSON.parse(detail); detail = info.message || info.detail || info.error || detail; } catch (_) {}
+          throw new Error('Fish Audio HTTP ' + response.status + ' · ' + String(detail).slice(0, 250));
+        }
+        var audio = await response.arrayBuffer();
+        if (!audio.byteLength || /json|text/i.test(response.headers.get('content-type') || '')) {
+          throw new Error('Fish Audio 未返回音频，请检查模型、音色和 API Key');
+        }
+        return new Response(audio, { headers: { 'Content-Type': 'audio/mpeg' } });
+      } catch (err) {
+        if (err.name === 'AbortError') throw new Error('Fish Audio 请求超时');
+        if (err instanceof TypeError) throw new Error('请检查 TauriTavern 对 api.fish.audio 的联网授权和网络连接');
+        throw err;
+      } finally { clearTimeout(timer); }
+    };
+  }
   var HOST_CLASS = 'vnm-ext-host';
   var STYLE_ID = 'vnm-ext-style';
   var ENTRY_ID = 'vnm-ext-entry';
   var ENABLED_KEY = 'vnm-ext-enabled';
   var HIDE_KEY = 'vnm-ext-hidebody';
+  var LAUNCHER_KEY = 'vnm-ext-launcher';
+  function showLauncher() { return pref(LAUNCHER_KEY, '1') !== '0'; }
   var TAG_KEY = 'vnm-ext-tag';
   var HIDETAGS_KEY = 'vnm-ext-hidetags';
   var FABVN_KEY = 'vnm-ext-fab-vn';
@@ -332,14 +362,19 @@
       '.vnm-fab:active{cursor:grabbing;}' +
       '.vnm-fab svg{position:relative;z-index:1;pointer-events:none;}' +
       '#vnm-ext-dock.vnm-dragging .vnm-fab{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;transition:none!important;}' +
+      'body.vnm-no-launcher #chat .mes iframe.vnm-ext-host{display:none!important;}' +
       'body.vnm-hidebody-on #chat .mes.vnm-has-vn .vnm-orig-body{display:none!important;}';
     (document.head || document.documentElement).appendChild(st);
   }
 
   function applyHideBody() {
-    var next = hideBodyOn();
-    if (document.body.classList.contains('vnm-hidebody-on') === next) return;
-    preserveChatScroll(function () { document.body.classList.toggle('vnm-hidebody-on', next); });
+    var show = showLauncher(), hide = show && hideBodyOn();
+    var classes = document.body.classList;
+    if (classes.contains('vnm-hidebody-on') === hide && classes.contains('vnm-no-launcher') === !show) return;
+    preserveChatScroll(function () {
+      classes.toggle('vnm-no-launcher', !show);
+      classes.toggle('vnm-hidebody-on', hide);
+    });
   }
   function removeLaunchers() {
     preserveChatScroll(function () {
@@ -459,6 +494,7 @@
         '<div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div>' +
         '<div class="inline-drawer-content">' +
           '<label class="checkbox_label"><input type="checkbox" id="vnm-cfg-enabled"><span><b>启用 Visual Novel</b>（总开关）</span></label>' +
+          '<label class="checkbox_label" style="margin-top:6px"><input type="checkbox" id="vnm-cfg-launcher"><span>在正文中显示 VN 启动器</span></label>' +
           '<label class="checkbox_label" style="margin-top:6px"><input type="checkbox" id="vnm-cfg-hidebody"><span>隐藏正文（只显示启动器界面）</span></label>' +
           '<label class="checkbox_label" style="margin-top:6px"><input type="checkbox" id="vnm-cfg-fabvn"><span>显示 Visual Novel 悬浮按钮</span></label>' +
           '<label class="checkbox_label" style="margin-top:6px"><input type="checkbox" id="vnm-cfg-fabsys"><span>显示 功能系统 悬浮按钮</span></label>' +
@@ -476,6 +512,14 @@
     // 抽屉展开/收起交给 SillyTavern 原生 inline-drawer 处理(勿再自行绑定, 否则双重切换关不上)
     var en = wrap.querySelector('#vnm-cfg-enabled'); en.checked = enabledVN(); en.addEventListener('change', function () { setPref(ENABLED_KEY, en.checked ? '1' : '0'); applyEnabled(); });
     var hb = wrap.querySelector('#vnm-cfg-hidebody'); hb.checked = hideBodyOn(); hb.addEventListener('change', function () { setPref(HIDE_KEY, hb.checked ? '1' : '0'); applyHideBody(); });
+    var launcher = wrap.querySelector('#vnm-cfg-launcher');
+    launcher.checked = showLauncher();
+    hb.disabled = !launcher.checked;
+    launcher.addEventListener('change', function () {
+      setPref(LAUNCHER_KEY, launcher.checked ? '1' : '0');
+      hb.disabled = !launcher.checked;
+      applyHideBody();
+    });
     var fv = wrap.querySelector('#vnm-cfg-fabvn'); fv.checked = showFabVN(); fv.addEventListener('change', function () { setPref(FABVN_KEY, fv.checked ? '1' : '0'); ensureDock(); });
     var fs2 = wrap.querySelector('#vnm-cfg-fabsys'); fs2.checked = showFabSys(); fs2.addEventListener('change', function () { setPref(FABSYS_KEY, fs2.checked ? '1' : '0'); ensureDock(); });
     wrap.querySelector('#vnm-cfg-open').addEventListener('click', openLatestFullscreen);
